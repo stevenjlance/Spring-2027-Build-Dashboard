@@ -286,7 +286,7 @@
       <span><i style="background:var(--live)"></i>Live</span>
     </div>
     <p style="margin-top:12px"><b>How stage is read:</b> the current stage is the next unfinished stage. <b>Pathways</b> pipeline: Course Plan → Act I → Act II → Act III → Act IV → Peer Review → Baselining. <b>Pillars</b> builds are identical but have <b>no Act IV</b> (7 tasks). <b>Global Resource &amp; Shell Setup</b> counts toward progress but does <b>not</b> gate the stage.<br>
-    <b>Standards &amp; Practices</b> items run a two-task path: <b>Not started</b> → <b>Baselining</b> (once the S&amp;P task is done) → <b>Complete</b> (once baselined). <b>Course Revisions</b> (Revision, QA, Rebuild) run <b>Course Updates</b> → <b>Baselining</b> → <b>Complete</b>. <b>Course Setup</b> holds each person's Course Setup items (<b>Convert Items</b> → <b>Baselining</b>) plus single-task <b>Lab Setup</b> tickets. <b>Video Content</b> lists each Pillars course as <b>Ready</b> once <b>Act III</b> is complete (else <b>Not ready</b>), with a link to its Video Scripts folder.<br>
+    <b>Standards &amp; Practices</b> items run a two-task path: <b>Not started</b> → <b>Baselining</b> (once the S&amp;P task is done) → <b>Complete</b> (once baselined). <b>Course Revisions</b> (Revision, QA, Rebuild) run <b>Course Updates</b> → <b>Baselining</b> → <b>Complete</b>. <b>Course Setup</b> holds each person's Course Setup items (<b>Convert Items</b> → <b>Baselining</b>) plus single-task <b>Lab Setup</b> tickets. <b>Video Content</b> tracks each course's two video tickets — <b>Video Creation</b> and <b>Video Import</b> — and is <b>Complete</b> once both are done (Video Scripts folder linked where available).<br>
     Pulled live from the <b>Spring 2027 Course Builds</b> Asana board. Curriculum-Committee items are excluded. Lead and Stage Due reflect the task for the current stage.</p>
   </footer>
 </div>
@@ -335,8 +335,11 @@
     pathways: STAGES.filter(s => s.gates),
     pillars:  PILLARS_STAGES.filter(s => s.gates),
   };
-  // A Pillars course is "Ready" for video once Act III is complete.
-  const ACT3_IDX = PILLARS_STAGES.findIndex(s => s.name === "Act III");
+  // Video content: two tickets per course — Video Creation + Video Import; complete when both done.
+  const VIDEO_STAGES = [
+    { name: "Video Creation", short: "Video Creation", group: "prod",   gates: true },
+    { name: "Video Import",   short: "Video Import",   group: "review", gates: true },
+  ];
 
   // Show the build/refresh instant in the viewer's own timezone.
   (function () {
@@ -364,6 +367,7 @@
     : c.kind === "revision" ? REVISION_STAGES
     : c.kind === "coursesetup" ? COURSESETUP_STAGES
     : c.kind === "labsetup" ? LABSETUP_STAGES
+    : c.kind === "video" ? VIDEO_STAGES
     : c.kind === "pillars" ? PILLARS_STAGES : STAGES;
   const pipelineOf = (c) => c.kind === "pillars" ? PIPELINES.pillars : PIPELINES.pathways;
   const pipeIdx = (c) => stagesOf(c).map((s, i) => (s.gates ? i : -1)).filter(i => i >= 0);
@@ -400,19 +404,22 @@
     return i >= pipe.length ? LIVE : pipe[i];
   }
 
-  // Video readiness: a Pillars course is Ready once Act III is complete.
-  const videoReady = (c) => !!c.stages[ACT3_IDX];
-  const videoStatus = (c) => videoReady(c)
-    ? { name: "Ready", short: "Ready", group: "live" }
-    : { name: "Not ready", short: "Not ready", group: "plan" };
+  // Video status: Video Creation + Video Import; complete when both tickets are done.
+  const videoDone = (c) => c.stages.filter(Boolean).length;   // 0, 1 or 2
+  const videoReady = (c) => videoDone(c) >= 2;
+  const videoStatus = (c) =>
+      videoDone(c) >= 2 ? { name: "Complete",    short: "Complete",    group: "live" }
+    : videoDone(c) === 1 ? { name: "In progress", short: "In progress", group: "review" }
+    :                      { name: "Not started", short: "Not started", group: "plan" };
   // The bucket a course falls in, for the funnel + stage filter (category-aware).
   const statusName = (c) => state.category === "video" ? videoStatus(c).name : currentStage(c).name;
 
   // Funnel + stage-filter buckets per category.
   function bucketsFor(cat) {
     if (cat === "video") return [
-      { label: "Not ready", name: "Not ready", group: "plan" },
-      { label: "Ready",     name: "Ready",     group: "live" },
+      { label: "Not started", name: "Not started", group: "plan" },
+      { label: "In progress", name: "In progress", group: "review" },
+      { label: "Complete",    name: "Complete",    group: "live" },
     ];
     if (cat === "sp") return [
       { label: "Not started", name: "Not started", group: "plan" },
@@ -452,7 +459,7 @@
     revision: COURSES.filter(c => c.kind === "revision"),
     coursesetup: COURSES.filter(c => c.kind === "coursesetup" || c.kind === "labsetup"),
     sp:       COURSES.filter(c => c.kind === "sp"),
-    video:    COURSES.filter(c => c.kind === "pillars"),  // same data, video-readiness view
+    video:    COURSES.filter(c => c.kind === "video"),  // the "<CODE> - Videos" items
   };
   const activeList = () => BY_CAT[state.category];
   const isBuildCat = () => state.category === "pathways" || state.category === "pillars";
@@ -485,12 +492,13 @@
     const list = activeList();
     let kpis;
     if (state.category === "video") {
-      const ready = list.filter(videoReady).length;
+      const complete = list.filter(c => videoDone(c) >= 2).length;
+      const inProgress = list.filter(c => videoDone(c) === 1).length;
       kpis = [
-        { label: "Pillars courses", val: list.length, sub: "with video scripts" },
-        { label: "Ready", val: ready, sub: "Act III complete", cls: "is-live" },
-        { label: "Not ready", val: list.length - ready, sub: "Act III not done yet" },
-        { label: "Scripts folders", val: list.filter(c => c.videoFolder).length, sub: "linked in Drive" },
+        { label: "Video courses", val: list.length, sub: "Creation + Import tickets" },
+        { label: "Complete", val: complete, sub: "both tickets done", cls: "is-live" },
+        { label: "In progress", val: inProgress, sub: "one ticket done", cls: "is-review" },
+        { label: "Not started", val: list.length - complete - inProgress, sub: "neither ticket done" },
       ];
     } else if (state.category === "sp") {
       const complete = list.filter(isComplete).length;
@@ -610,7 +618,9 @@
       let av, bv;
       if (key === "progress") { av=progressCount(a); bv=progressCount(b); }
       else if (key === "stage") { av=curIndex(a); bv=curIndex(b); }
-      else if (key === "video") { av=videoReady(a)?1:0; bv=videoReady(b)?1:0; }
+      else if (key === "video") { av=videoDone(a); bv=videoDone(b); }
+      else if (key === "creation") { av=a.stages[0]?1:0; bv=b.stages[0]?1:0; }
+      else if (key === "import") { av=a.stages[1]?1:0; bv=b.stages[1]?1:0; }
       else if (key === "due") { av=a.due?new Date(a.due):new Date("2100-01-01"); bv=b.due?new Date(b.due):new Date("2100-01-01"); }
       else if (key === "wave") { av=+a.wave||0; bv=+b.wave||0; }
       else if (key === "lead") { av=(a.lead||"").toLowerCase(); bv=(b.lead||"").toLowerCase(); }
@@ -629,8 +639,9 @@
     { key: "wave", label: "Sprint" }, { key: "due", label: "Stage Due" },
   ];
   const VIDEO_COLS = [
-    { key: "name", label: "Course" }, { key: "wave", label: "Sprint" },
-    { key: "video", label: "Video Status" }, { key: null, label: "Video Scripts", cls: "nosort" },
+    { key: "name", label: "Course" },
+    { key: "creation", label: "Video Creation" }, { key: "import", label: "Video Import" },
+    { key: "video", label: "Status" }, { key: null, label: "Video Scripts", cls: "nosort" },
   ];
   function renderThead() {
     const cols = state.category === "video" ? VIDEO_COLS : BUILD_COLS;
@@ -649,17 +660,19 @@
     tbody.innerHTML = "";
 
     if (state.category === "video") {
+      const ticket = (done) => `<td><span class="pill ph-${done?"live":"plan"}"><span class="pdot"></span>${done?"Done":"Pending"}</span></td>`;
       list.forEach(c => {
-        const ready = videoReady(c);
+        const st = videoStatus(c);
         const tr = document.createElement("tr");
         tr.className = "course-row static";
         const folder = c.videoFolder
           ? `<a class="folder-link" href="${c.videoFolder}" target="_blank" rel="noopener">Open folder ↗</a>`
-          : `<span class="due none">No folder linked</span>`;
+          : `<span class="due none">—</span>`;
         tr.innerHTML = `
-          <td><div class="cname">${courseTitle(c)}</div><div class="code">${c.code}</div></td>
-          <td style="font-variant-numeric:tabular-nums">${c.wave}</td>
-          <td><span class="pill ph-${ready?"live":"plan"}"><span class="pdot"></span>${ready?"Ready":"Not ready"}</span></td>
+          <td><div class="cname">${c.code}</div></td>
+          ${ticket(c.stages[0])}
+          ${ticket(c.stages[1])}
+          <td><span class="pill ph-${st.group}"><span class="pdot"></span>${st.name}</span></td>
           <td>${folder}</td>`;
         tbody.appendChild(tr);
       });
@@ -728,7 +741,7 @@
     revision: "Revisions / QA / Rebuilds by status — click to filter",
     coursesetup: "Course Setup & Lab Setup by status — click to filter",
     sp:       "Standards & Practices by status — click to filter",
-    video:    "Pillars courses by video readiness — click to filter",
+    video:    "Course videos by status — click to filter",
   };
 
   // Category tabs.

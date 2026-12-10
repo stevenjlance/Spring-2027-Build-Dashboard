@@ -75,6 +75,13 @@ COURSESETUP_STAGE_NAMES = ["Convert Items", "Baselining"]
 LABSETUP_CLASSIFICATION = "Lab Setup"
 LABSETUP_STAGE_NAMES = ["Lab Setup"]
 
+# Video content: each course has a "<CODE> - Videos" task under TWO classifications,
+# Video Creation and Video Import (no Stage). Complete when both are done.
+VIDEO_CREATION = "Video Creation"
+VIDEO_IMPORT = "Video Import"
+VIDEO_CLASSIFICATIONS = {VIDEO_CREATION, VIDEO_IMPORT}
+VIDEO_STAGE_NAMES = [VIDEO_CREATION, VIDEO_IMPORT]
+
 # Some stage positions accept more than one Asana stage name.
 STAGE_ALIASES = {"Course Updates": ["Course Updates", "Couse Refresh"]}
 
@@ -177,19 +184,21 @@ def build_courses(tasks):
     for t in tasks:
         stage = cf(t, CF_STAGE) or cf(t, "Stage")
         cls = (cf(t, CF_CLASS) or cf(t, "Classification") or "").strip()
-        if not stage and cls != LABSETUP_CLASSIFICATION:
-            continue                       # skip committee / placeholder (Lab Setup has no stage)
+        if not stage and cls != LABSETUP_CLASSIFICATION and cls not in VIDEO_CLASSIFICATIONS:
+            continue                       # skip committee / placeholder (Lab Setup + Video have no stage)
         groups.setdefault(group_key(t), []).append(t)
 
     video_folders = load_video_folders()
     STAGE_LISTS = {"pathways": STAGE_NAMES, "pillars": PILLARS_STAGE_NAMES,
                    "sp": SP_STAGE_NAMES, "revision": REVISION_STAGE_NAMES,
-                   "coursesetup": COURSESETUP_STAGE_NAMES, "labsetup": LABSETUP_STAGE_NAMES}
+                   "coursesetup": COURSESETUP_STAGE_NAMES, "labsetup": LABSETUP_STAGE_NAMES,
+                   "video": VIDEO_STAGE_NAMES}
     PIPE_LISTS = {"pathways": PIPELINE_NAMES, "pillars": PILLARS_PIPELINE_NAMES,
                   "sp": SP_STAGE_NAMES, "revision": REVISION_STAGE_NAMES,
-                  "coursesetup": COURSESETUP_STAGE_NAMES, "labsetup": LABSETUP_STAGE_NAMES}
+                  "coursesetup": COURSESETUP_STAGE_NAMES, "labsetup": LABSETUP_STAGE_NAMES,
+                  "video": VIDEO_STAGE_NAMES}
     KIND_ORDER = {"pathways": 0, "pillars": 1, "revision": 2,
-                  "coursesetup": 3, "labsetup": 4, "sp": 5}
+                  "coursesetup": 3, "labsetup": 4, "sp": 5, "video": 6}
 
     courses = []
     for items in groups.values():
@@ -206,7 +215,9 @@ def build_courses(tasks):
                 classes.add(c)
 
         # Detect kind from the whole group (tasks can carry inconsistent classifications).
-        if LABSETUP_CLASSIFICATION in classes:
+        if classes & VIDEO_CLASSIFICATIONS:
+            kind = "video"
+        elif LABSETUP_CLASSIFICATION in classes:
             kind = "labsetup"
         elif COURSESETUP_CLASSIFICATION in classes or "Convert Items" in by_stage:
             kind = "coursesetup"
@@ -222,7 +233,14 @@ def build_courses(tasks):
         stage_names = STAGE_LISTS[kind]
         pipeline_names = PIPE_LISTS[kind]
 
-        if kind == "labsetup":
+        if kind == "video":
+            # Completion is read from the two classifications, not a Stage.
+            def cls_done(target):
+                return any(it.get("completed") for it in items
+                           if (cf(it, CF_CLASS) or cf(it, "Classification")) == target)
+            stages_done = [bool(cls_done(VIDEO_CREATION)), bool(cls_done(VIDEO_IMPORT))]
+            cur_task = None
+        elif kind == "labsetup":
             # One task, no Stage: complete iff any task in the group is complete.
             done = any(it.get("completed") for it in items)
             stages_done = [bool(done)]
@@ -235,7 +253,10 @@ def build_courses(tasks):
 
         lead = lead_for(by_stage, cur_task, sample)
 
-        if kind == "coursesetup":
+        if kind == "video":
+            code = name[:-len(" - Videos")].strip() if name.endswith(" - Videos") else name.split(" - ")[0].strip()
+            type_label = "Video"
+        elif kind == "coursesetup":
             code, type_label = "", "Course Setup"      # per-person item, not a course
         elif kind == "labsetup":
             code = name.split(":")[0].strip() if ":" in name else name
@@ -258,7 +279,7 @@ def build_courses(tasks):
             "stages": stages_done,
             "due": (cur_task or {}).get("due_on"),
         }
-        if kind == "pillars":
+        if kind == "video":
             course["videoFolder"] = video_folders.get(code)
         courses.append(course)
 
@@ -311,7 +332,7 @@ def main():
     print(f"Wrote {out}")
     print(f"{n('pathways')} Pathways · {n('pillars')} Pillars · {n('revision')} Revisions · "
           f"{n('coursesetup')} Course Setup · {n('labsetup')} Lab Setup · {n('sp')} S&P · "
-          f"updated {generated_human}")
+          f"{n('video')} Video · updated {generated_human}")
 
 
 if __name__ == "__main__":

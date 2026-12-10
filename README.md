@@ -29,7 +29,7 @@ Courses are split by their Asana **Classification**:
 - **Course Revisions** — `Revision`, `QA`, `Rebuild` (and legacy `Course Revisions`). Two-task path: Course Updates → Baselining → Complete. (The old `Couse Refresh` stage is treated as `Course Updates`.)
 - **Course Setup** — `Course Setup` + `Lab Setup`. Course Setup = two items per person (`CM Updates`, `Problem Set Conversions`), each Convert Items → Baselining; grouped per person. Lab Setup = one task per lab course (no stage), Not started → Complete.
 - **Standards & Practices** — `S & P`. Two-task path: Not started → Baselining → Complete.
-- **Video Content** — a view over Pillars courses: **Ready** once **Act III** is complete (else **Not ready**), with a link to the course's Video Scripts folder from `video_folders.json`.
+- **Video Content** — `Video Creation` + `Video Import`. Each course has a "`<CODE>` - Videos" task under both classifications; status is **Complete** once both tickets are done (**In progress** with one, **Not started** with none). Shows a Video Scripts folder link from `video_folders.json` where available.
 
 To add a new Pillars course's video folder: find its "Video Scripts" folder in Drive, copy the folder URL, and add `"CODE": "https://drive.google.com/drive/folders/…"` to `video_folders.json` (CODE is the part before the `:` in the Asana task name, e.g. `MATHS I`).
 
