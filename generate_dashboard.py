@@ -171,101 +171,128 @@ def stage_task(by_stage, stage_name):
     return None
 
 
-def group_key(t):
+def bucket_of(t):
+    """Which tab/kind a task belongs to — robust to renamed or mislabeled tasks.
+    A kind-specific Stage wins over a mislabeled Classification; otherwise the
+    Classification decides. Returns None for committee / placeholder tasks."""
+    stage = cf(t, CF_STAGE) or cf(t, "Stage")
     cls = (cf(t, CF_CLASS) or cf(t, "Classification") or "").strip()
+    if stage == "Standards & Practices":
+        return "sp"
+    if stage in ("Course Updates", "Couse Refresh"):
+        return "revision"
+    if stage == "Convert Items":
+        return "coursesetup"
+    if cls == SP_CLASSIFICATION:
+        return "sp"
+    if cls in REVISION_CLASSIFICATIONS:
+        return "revision"
     if cls == COURSESETUP_CLASSIFICATION:
-        who = (t.get("assignee") or {}).get("name") or "?"
-        return (t["name"], who)            # Course Setup item names repeat per person
-    return (t["name"],)
+        return "coursesetup"
+    if cls == LABSETUP_CLASSIFICATION:
+        return "labsetup"
+    if cls in VIDEO_CLASSIFICATIONS:
+        return "video"
+    if cls == "Pillars":
+        return "pillars"
+    if cls == "Pathways":
+        return "pathways"
+    return None
+
+
+def code_of(name):
+    return name.split(":")[0].strip() if ":" in name else name.strip()
+
+
+def video_code(name):
+    return name[:-len(" - Videos")].strip() if name.endswith(" - Videos") else name.split(" - ")[0].strip()
+
+
+def group_key(t):
+    """One course's work of one kind. Keyed by (kind, code) so a renamed sibling task
+    still groups; Course Setup is per person (item names repeat)."""
+    b = bucket_of(t)
+    if b is None:
+        return None
+    name = t["name"]
+    if b == "coursesetup":
+        return (b, name, (t.get("assignee") or {}).get("name") or "?")
+    if b == "labsetup":
+        return (b, name)
+    if b == "video":
+        return (b, video_code(name))
+    return (b, code_of(name))
 
 
 def build_courses(tasks):
     groups = {}
     for t in tasks:
-        stage = cf(t, CF_STAGE) or cf(t, "Stage")
-        cls = (cf(t, CF_CLASS) or cf(t, "Classification") or "").strip()
-        if not stage and cls != LABSETUP_CLASSIFICATION and cls not in VIDEO_CLASSIFICATIONS:
-            continue                       # skip committee / placeholder (Lab Setup + Video have no stage)
-        groups.setdefault(group_key(t), []).append(t)
+        k = group_key(t)
+        if k is not None:
+            groups.setdefault(k, []).append(t)
 
     video_folders = load_video_folders()
     STAGE_LISTS = {"pathways": STAGE_NAMES, "pillars": PILLARS_STAGE_NAMES,
-                   "sp": SP_STAGE_NAMES, "revision": REVISION_STAGE_NAMES,
-                   "coursesetup": COURSESETUP_STAGE_NAMES, "labsetup": LABSETUP_STAGE_NAMES,
-                   "video": VIDEO_STAGE_NAMES}
+                   "sp": SP_STAGE_NAMES, "revision": REVISION_STAGE_NAMES}
     PIPE_LISTS = {"pathways": PIPELINE_NAMES, "pillars": PILLARS_PIPELINE_NAMES,
-                  "sp": SP_STAGE_NAMES, "revision": REVISION_STAGE_NAMES,
-                  "coursesetup": COURSESETUP_STAGE_NAMES, "labsetup": LABSETUP_STAGE_NAMES,
-                  "video": VIDEO_STAGE_NAMES}
+                  "sp": SP_STAGE_NAMES, "revision": REVISION_STAGE_NAMES}
     KIND_ORDER = {"pathways": 0, "pillars": 1, "revision": 2,
                   "coursesetup": 3, "labsetup": 4, "sp": 5, "video": 6}
 
     courses = []
-    for items in groups.values():
+    for key, items in groups.items():
+        kind = key[0]
+        # Representative display name: prefer a "<CODE>: Title" form (a renamed sibling
+        # may read differently).
+        if kind in ("pathways", "pillars", "sp", "revision"):
+            named = [it["name"] for it in items if ":" in it["name"]]
+            name = max(named, key=len) if named else items[0]["name"]
+        else:
+            name = items[0]["name"]
         sample = items[0]
-        name = sample["name"]
+
         by_stage = {}
-        classes = set()
         for it in items:
             st = cf(it, CF_STAGE) or cf(it, "Stage")
             if st:
                 by_stage[st] = it
-            c = (cf(it, CF_CLASS) or cf(it, "Classification") or "").strip()
-            if c:
-                classes.add(c)
 
-        # Detect kind from the whole group (tasks can carry inconsistent classifications).
-        if classes & VIDEO_CLASSIFICATIONS:
-            kind = "video"
-        elif LABSETUP_CLASSIFICATION in classes:
-            kind = "labsetup"
-        elif COURSESETUP_CLASSIFICATION in classes or "Convert Items" in by_stage:
-            kind = "coursesetup"
-        elif SP_CLASSIFICATION in classes or "Standards & Practices" in by_stage:
-            kind = "sp"
-        elif (classes & REVISION_CLASSIFICATIONS) or "Course Updates" in by_stage or "Couse Refresh" in by_stage:
-            kind = "revision"
-        elif "Pillars" in classes:
-            kind = "pillars"
-        else:
-            kind = "pathways"
-        cls = next(iter(classes), "")
-        stage_names = STAGE_LISTS[kind]
-        pipeline_names = PIPE_LISTS[kind]
-
+        stage_labels = None
         if kind == "video":
-            # Completion is read from the two classifications, not a Stage.
             def cls_done(target):
                 return any(it.get("completed") for it in items
                            if (cf(it, CF_CLASS) or cf(it, "Classification")) == target)
             stages_done = [bool(cls_done(VIDEO_CREATION)), bool(cls_done(VIDEO_IMPORT))]
             cur_task = None
         elif kind == "labsetup":
-            # One task, no Stage: complete iff any task in the group is complete.
             done = any(it.get("completed") for it in items)
             stages_done = [bool(done)]
             cur_task = None if done else sample
-        else:
+        elif kind == "coursesetup":
+            # Heterogeneous: 1+ tasks, any/no Stage. Done when every task is done.
+            ordered = sorted(items, key=lambda it: (cf(it, CF_STAGE) or cf(it, "Stage") or "~"))
+            stages_done = [bool(it.get("completed")) for it in ordered]
+            stage_labels = [cf(it, CF_STAGE) or cf(it, "Stage") or "Task" for it in ordered]
+            cur_task = next((it for it in ordered if not it.get("completed")), None)
+        else:  # pathways / pillars / sp / revision
+            stage_names = STAGE_LISTS[kind]
             stages_done = [bool((stage_task(by_stage, s) or {}).get("completed")) for s in stage_names]
-            cur_name = next((s for s in pipeline_names
+            cur_name = next((s for s in PIPE_LISTS[kind]
                              if not (stage_task(by_stage, s) or {}).get("completed")), None)
             cur_task = stage_task(by_stage, cur_name) if cur_name else None
 
         lead = lead_for(by_stage, cur_task, sample)
 
         if kind == "video":
-            code = name[:-len(" - Videos")].strip() if name.endswith(" - Videos") else name.split(" - ")[0].strip()
-            type_label = "Video"
+            code, type_label = video_code(name), "Video"
         elif kind == "coursesetup":
-            code, type_label = "", "Course Setup"      # per-person item, not a course
+            code, type_label = "", "Course Setup"
         elif kind == "labsetup":
-            code = name.split(":")[0].strip() if ":" in name else name
-            type_label = "Lab Setup"
+            code, type_label = code_of(name), "Lab Setup"
         elif kind == "sp":
-            code = name.split(":")[0].strip() if ":" in name else name
-            type_label = "—"
+            code, type_label = code_of(name), "—"
         else:
-            code = name.split(":")[0].strip() if ":" in name else name
+            code = code_of(name)
             type_label = cf(sample, CF_TYPE) or cf(sample, "Course Type") or "—"
 
         course = {
@@ -273,17 +300,18 @@ def build_courses(tasks):
             "code": code,
             "kind": kind,
             "type": type_label,
-            "classification": cls,
+            "classification": (cf(sample, CF_CLASS) or cf(sample, "Classification") or "").strip(),
             "wave": cf(sample, CF_WAVE) or cf(sample, "Sprint") or cf(sample, "Wave") or "—",
             "lead": lead or "Unassigned",
             "stages": stages_done,
             "due": (cur_task or {}).get("due_on"),
         }
+        if stage_labels is not None:
+            course["stageLabels"] = stage_labels
         if kind == "video":
             course["videoFolder"] = video_folders.get(code)
         courses.append(course)
 
-    # Pathways, then Pillars, then S&P; within each by progress desc, then name.
     courses.sort(key=lambda c: (KIND_ORDER.get(c["kind"], 9), -sum(c["stages"]), c["name"]))
     return courses
 

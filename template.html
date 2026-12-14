@@ -286,7 +286,7 @@
       <span><i style="background:var(--live)"></i>Live</span>
     </div>
     <p style="margin-top:12px"><b>How stage is read:</b> the current stage is the next unfinished stage. <b>Pathways</b> pipeline: Course Plan → Act I → Act II → Act III → Act IV → Peer Review → Baselining. <b>Pillars</b> builds are identical but have <b>no Act IV</b> (7 tasks). <b>Global Resource &amp; Shell Setup</b> counts toward progress but does <b>not</b> gate the stage.<br>
-    <b>Standards &amp; Practices</b> items run a two-task path: <b>Not started</b> → <b>Baselining</b> (once the S&amp;P task is done) → <b>Complete</b> (once baselined). <b>Course Revisions</b> (Revision, QA, Rebuild) run <b>Course Updates</b> → <b>Baselining</b> → <b>Complete</b>. <b>Course Setup</b> holds each person's Course Setup items (<b>Convert Items</b> → <b>Baselining</b>) plus single-task <b>Lab Setup</b> tickets. <b>Video Content</b> runs each course through <b>Video Creation</b> → <b>Video Import</b> → <b>Complete</b> (the two Asana video tickets, done in order).<br>
+    <b>Standards &amp; Practices</b> items run a two-task path: <b>Not started</b> → <b>Baselining</b> (once the S&amp;P task is done) → <b>Complete</b> (once baselined). <b>Course Revisions</b> (Revision, QA, Rebuild) run <b>Course Updates</b> → <b>Baselining</b> → <b>Complete</b>. <b>Course Setup</b> holds each person's setup items (CM Updates, Problem Set Conversions, Course Audits, Honorlock, etc.) — each is <b>Complete</b> when all its tasks are done — plus single-task <b>Lab Setup</b> tickets. <b>Video Content</b> runs each course through <b>Video Creation</b> → <b>Video Import</b> → <b>Complete</b> (the two Asana video tickets, done in order).<br>
     Pulled live from the <b>Spring 2027 Course Builds</b> Asana board. Curriculum-Committee items are excluded. Lead and Stage Due reflect the task for the current stage.</p>
   </footer>
 </div>
@@ -362,13 +362,18 @@
   const initials = (n) => n.split(" ").filter(Boolean).slice(0,2).map(w=>w[0]).join("").toUpperCase();
 
   // Per-kind stage model.
-  const stagesOf = (c) =>
-      c.kind === "sp" ? SP_STAGES
-    : c.kind === "revision" ? REVISION_STAGES
-    : c.kind === "coursesetup" ? COURSESETUP_STAGES
-    : c.kind === "labsetup" ? LABSETUP_STAGES
-    : c.kind === "video" ? VIDEO_STAGES
-    : c.kind === "pillars" ? PILLARS_STAGES : STAGES;
+  function stagesOf(c) {
+    if (c.kind === "coursesetup") return c.stages.map((_, i) => ({
+      name: (c.stageLabels && c.stageLabels[i]) || ("Task " + (i + 1)),
+      short: (c.stageLabels && c.stageLabels[i]) || ("Task " + (i + 1)),
+      group: "prod", gates: true,
+    }));
+    return c.kind === "sp" ? SP_STAGES
+      : c.kind === "revision" ? REVISION_STAGES
+      : c.kind === "labsetup" ? LABSETUP_STAGES
+      : c.kind === "video" ? VIDEO_STAGES
+      : c.kind === "pillars" ? PILLARS_STAGES : STAGES;
+  }
   const pipelineOf = (c) => c.kind === "pillars" ? PIPELINES.pillars : PIPELINES.pathways;
   const pipeIdx = (c) => stagesOf(c).map((s, i) => (s.gates ? i : -1)).filter(i => i >= 0);
   const pipeStages = (c) => pipeIdx(c).map(i => stagesOf(c)[i]);
@@ -392,9 +397,10 @@
       return               { name: "Course Updates", short: "Course Updates", group: "prod" };
     }
     if (c.kind === "coursesetup") {
-      if (i >= 2) return { name: "Complete",      short: "Complete",      group: "live" };
-      if (i === 1) return { name: "Baselining",    short: "Baselining",    group: "review" };
-      return               { name: "Convert Items", short: "Convert Items", group: "prod" };
+      const done = c.stages.filter(Boolean).length, n = c.stages.length;
+      if (n > 0 && done >= n) return { name: "Complete",    short: "Complete",    group: "live" };
+      if (done === 0)         return { name: "Not started", short: "Not started", group: "plan" };
+      return                         { name: "In progress", short: "In progress", group: "review" };
     }
     if (c.kind === "labsetup") {
       return i >= 1 ? { name: "Complete", short: "Complete", group: "live" }
@@ -432,10 +438,9 @@
       { label: "Complete",       name: "Complete",       group: "live" },
     ];
     if (cat === "coursesetup") return [
-      { label: "Not started",   name: "Not started",   group: "plan" },
-      { label: "Convert Items", name: "Convert Items", group: "prod" },
-      { label: "Baselining",    name: "Baselining",    group: "review" },
-      { label: "Complete",      name: "Complete",      group: "live" },
+      { label: "Not started", name: "Not started", group: "plan" },
+      { label: "In progress", name: "In progress", group: "review" },
+      { label: "Complete",    name: "Complete",    group: "live" },
     ];
     const pipe = PIPELINES[cat] || PIPELINES.pathways;
     return [...pipe.map(s => ({ label: s.short, name: s.name, group: s.group })),
